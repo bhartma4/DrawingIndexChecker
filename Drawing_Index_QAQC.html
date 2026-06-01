@@ -99,18 +99,16 @@
       <h1>Drawing Index QA/QC Checker</h1>
 
       <div class="input-group">
-        <label for="pdfInput"
-          >1. Select PDF Files (You can select multiple)</label
-        >
+        <label for="pdfInput">1. Select PDF File(s)</label>
         <input type="file" id="pdfInput" accept=".pdf" multiple />
       </div>
 
       <div class="input-group">
-        <label for="csvInput">2. Select Master CSV Index</label>
+        <label for="csvInput">2. Select CSV Index</label>
         <input type="file" id="csvInput" accept=".csv" />
       </div>
 
-      <button id="runBtn" onclick="runQAQC()">Run QA/QC Comparison</button>
+      <button id="runBtn" onclick="runQAQC()">Run Checker</button>
       <div id="status"></div>
 
       <div id="outputArea"></div>
