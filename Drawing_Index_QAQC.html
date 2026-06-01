@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Drawing Index QA/QC Checker</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <style>
+      body {
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        background-color: #f4f7f6;
+        color: #333;
+        margin: 0;
+        padding: 40px;
+      }
+      .container {
+        max-width: 900px;
+        margin: 0 auto;
+        background: white;
+        padding: 30px;
+        border-radius: 8px;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+      }
+      h1 {
+        margin-top: 0;
+        color: #2c3e50;
+        border-bottom: 2px solid #eee;
+        padding-bottom: 10px;
+      }
+      .input-group {
+        margin-bottom: 25px;
+        padding: 15px;
+        background: #f8f9fa;
+        border-radius: 6px;
+        border: 1px solid #ddd;
+      }
+      label {
+        font-weight: bold;
+        display: block;
+        margin-bottom: 8px;
+        color: #444;
+      }
+      input[type="file"] {
+        display: block;
+        width: 100%;
+      }
+      button {
+        background-color: #0056b3;
+        color: white;
+        border: none;
+        padding: 12px 24px;
+        font-size: 16px;
+        font-weight: bold;
+        border-radius: 4px;
+        cursor: pointer;
+        width: 100%;
+        transition: 0.2s;
+      }
+      button:hover {
+        background-color: #004494;
+      }
+      button:disabled {
+        background-color: #ccc;
+        cursor: not-allowed;
+      }
+      #outputArea {
+        margin-top: 30px;
+      }
+      .section-title {
+        font-size: 18px;
+        font-weight: bold;
+        margin-top: 25px;
+        color: #d32f2f;
+        border-bottom: 1px solid #eee;
+        padding-bottom: 5px;
+      }
+      .success-title {
+        color: #2e7d32;
+      }
+      pre {
+        background: #1e1e1e;
+        color: #d4d4d4;
+        padding: 15px;
+        border-radius: 6px;
+        overflow-x: auto;
+        white-space: pre-wrap;
+        font-family: Consolas, monospace;
+      }
+      #status {
+        text-align: center;
+        font-weight: bold;
+        margin-top: 15px;
+        color: #0056b3;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Drawing Index QA/QC Checker</h1>
+
+      <div class="input-group">
+        <label for="pdfInput"
+          >1. Select PDF Files (You can select multiple)</label
+        >
+        <input type="file" id="pdfInput" accept=".pdf" multiple />
+      </div>
+
+      <div class="input-group">
+        <label for="csvInput">2. Select Master CSV Index</label>
+        <input type="file" id="csvInput" accept=".csv" />
+      </div>
+
+      <button id="runBtn" onclick="runQAQC()">Run QA/QC Comparison</button>
+      <div id="status"></div>
+
+      <div id="outputArea"></div>
+    </div>
+
+    <script>
+      // Setup PDF.js worker
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+      // The Regex Pattern
+      const regexPattern =
+        /\b(?!FY|PN|VOL|DWG)([A-Z]{1,4}\s?[-_. ]?\s?\d{1,4}[A-Z]?)\b/i;
+
+      async function runQAQC() {
+        const pdfInput = document.getElementById("pdfInput");
+        const csvInput = document.getElementById("csvInput");
+        const status = document.getElementById("status");
+        const outputArea = document.getElementById("outputArea");
+
+        if (pdfInput.files.length === 0 || csvInput.files.length === 0) {
+          alert("Please select both PDF files and a CSV file.");
+          return;
+        }
+
+        document.getElementById("runBtn").disabled = true;
+        status.innerText = "Processing files... This may take a few seconds.";
+        outputArea.innerHTML = "";
+
+        try {
+          // 1. Process CSV
+          const csvSheets = await processCSV(csvInput.files[0]);
+
+          // 2. Process PDFs
+          const { pdfDict, totalBookmarks } = await processPDFs(pdfInput.files);
+
+          // 3. Do the Math
+          const csvSet = new Set(csvSheets);
+          const pdfSet = new Set(Object.keys(pdfDict));
+
+          const missingInPdf = new Set(
+            [...csvSet].filter((x) => !pdfSet.has(x)),
+          );
+          const missingInCsv = new Set(
+            [...pdfSet].filter((x) => !csvSet.has(x)),
+          );
+
+          // Find duplicates (sheets attached to more than 1 location)
+          let duplicates = {};
+          for (const [sheet, locations] of Object.entries(pdfDict)) {
+            if (locations.length > 1) {
+              duplicates[sheet] = locations;
+            }
+          }
+
+          // 4. Render Output
+          renderOutput(
+            csvSheets.length,
+            totalBookmarks,
+            duplicates,
+            missingInPdf,
+            missingInCsv,
+          );
+          status.innerText = "Processing Complete!";
+        } catch (error) {
+          status.innerText = "An error occurred. See console for details.";
+          console.error(error);
+          alert("Error processing files. Ensure they are not corrupted.");
+        } finally {
+          document.getElementById("runBtn").disabled = false;
+        }
+      }
+
+      async function processCSV(file) {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = function (e) {
+            // The browser automatically handles the BOM character here!
+            const text = e.target.result;
+            const lines = text.split("\n");
+            let sheets = [];
+
+            for (let line of lines) {
+              const cols = line.split(",");
+              if (cols.length > 0 && cols[0].trim()) {
+                let sheetNum = cols[0].trim().toUpperCase();
+                // Strip out quotes if Excel added them
+                sheetNum = sheetNum.replace(/^"|"$/g, "").trim();
+                if (
+                  !["SHEET NUMBER", "DRAWING NUMBER", "SHEET"].includes(
+                    sheetNum,
+                  )
+                ) {
+                  sheets.push(sheetNum);
+                }
+              }
+            }
+            resolve(sheets);
+          };
+          reader.readAsText(file);
+        });
+      }
+
+      async function processPDFs(files) {
+        let pdfDict = {};
+        let totalBookmarks = 0;
+
+        // Recursive function to dig through bookmark folders
+        function extractItems(items, filename) {
+          for (let item of items) {
+            let title = item.title;
+            let match = title.match(regexPattern);
+
+            let sheetNumber = match
+              ? match[1].toUpperCase().trim()
+              : title.trim().toUpperCase();
+
+            if (!pdfDict[sheetNumber]) {
+              pdfDict[sheetNumber] = [];
+            }
+            pdfDict[sheetNumber].push(filename);
+            totalBookmarks++;
+
+            if (item.items && item.items.length > 0) {
+              extractItems(item.items, filename);
+            }
+          }
+        }
+
+        for (let file of files) {
+          const arrayBuffer = await file.arrayBuffer();
+          const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+          const outline = await pdf.getOutline();
+
+          if (outline) {
+            extractItems(outline, file.name);
+          }
+        }
+        return { pdfDict, totalBookmarks };
+      }
+
+      function renderOutput(
+        csvCount,
+        bookmarkCount,
+        duplicates,
+        missingInPdf,
+        missingInCsv,
+      ) {
+        const out = document.getElementById("outputArea");
+        let html = `
+            <div class="section-title success-title">Data Summary</div>
+            <pre>Total Sheets Listed in CSV: ${csvCount}
+Total Bookmarks Read in PDFs: ${bookmarkCount}</pre>
+        `;
+
+        html += `<div class="section-title">1. DUPLICATE SHEETS IN PDFs</div><pre>`;
+        if (Object.keys(duplicates).length > 0) {
+          // Sort alphabetically
+          const sortedKeys = Object.keys(duplicates).sort();
+          for (let sheet of sortedKeys) {
+            html += `\n  -> ${sheet} appears ${duplicates[sheet].length} times:\n`;
+            for (let loc of duplicates[sheet]) {
+              html += `       - ${loc}\n`;
+            }
+          }
+        } else {
+          html += `  -> None! No duplicate sheet numbers found in the PDFs.\n`;
+        }
+        html += `</pre>`;
+
+        html += `<div class="section-title">2. SHEETS IN CSV BUT MISSING FROM PDFs</div><pre>`;
+        if (missingInPdf.size > 0) {
+          const sortedMissingPdf = Array.from(missingInPdf).sort();
+          for (let sheet of sortedMissingPdf) {
+            html += `  -> ${sheet}\n`;
+          }
+        } else {
+          html += `  -> None! All CSV sheets are present in the PDFs.\n`;
+        }
+        html += `</pre>`;
+
+        html += `<div class="section-title">3. SHEETS IN PDFs BUT MISSING FROM CSV</div><pre>`;
+        if (missingInCsv.size > 0) {
+          const sortedMissingCsv = Array.from(missingInCsv).sort();
+          for (let sheet of sortedMissingCsv) {
+            html += `  -> ${sheet}\n`;
+          }
+        } else {
+          html += `  -> None! All PDF sheets are present in the CSV.\n`;
+        }
+        html += `</pre>`;
+
+        out.innerHTML = html;
+      }
+    </script>
+  </body>
+</html>

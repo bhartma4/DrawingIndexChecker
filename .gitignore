@@ -1,0 +1,13 @@
+# Build output / compiled executables
+output/
+dist/
+build/
+*.exe
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.env
+venv/
