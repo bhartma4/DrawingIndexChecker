@@ -42,7 +42,7 @@ Scans a folder of PDF files and reads their bookmark (outline) data to extract s
 
 ### What it does
 
-A self-contained browser-based tool that does the same QA/QC comparison as `pdf_metadata.py` — no Python or installation required. You load PDF files and a CSV directly in the browser, and the page processes everything locally (no data is sent to a server). It produces the same three-section report:
+A self-contained browser-based tool that does the same QA/QC comparison as `pdf_metadata.py` — no Python or installation required. You load PDF files and a CSV directly in the browser, and the page processes everything locally (no data is sent to a server). It produces three section report:
 
 1. **Duplicate sheets in PDFs**
 2. **Sheets in CSV but missing from PDFs**
